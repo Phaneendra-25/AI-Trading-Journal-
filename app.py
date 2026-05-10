@@ -1,4 +1,4 @@
-# app.py - STREAMLIT TRADING JOURNAL AUTOMATOR
+# app.py - STREAMLIT TRADING JOURNAL AUTOMATOR (Indian Markets Ready)
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
@@ -13,24 +13,148 @@ from typing import List, Dict, Any
 import numpy as np
 import io
 import base64
+import pytz
+import os
 
 # ========== CONFIGURATION ==========
 st.set_page_config(
-    page_title="AI Trading Journal Automator",
+    page_title="Trading Journal",
     page_icon="📈",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# Gemini API Key (set via environment variable or .streamlit/secrets.toml)
-import os
+# ========== INDIAN MARKET CONSTANTS ==========
+INDIAN_STOCKS = [
+    "RELIANCE", "TCS", "HDFC", "INFY", "ICICIBANK", "ITC", "SBIN", 
+    "BHARTIARTL", "KOTAKBANK", "HINDUNILVR", "AXISBANK", "WIPRO",
+    "TATAMOTORS", "TITAN", "MARUTI", "SUNPHARMA", "ASIANPAINT", 
+    "HCLTECH", "LT", "BAJFINANCE", "NTPC", "ONGC", "POWERGRID"
+]
+
+INDIAN_STRATEGIES = [
+    "Momentum Breakout", "Gap Up/Down", "Intraday Scalping", 
+    "Swing Trading", "Positional", "Delivery Based", 
+    "F&O Hedging", "Option Selling", "Breakout (NSE)", "Mean Reversion"
+]
+
+INDIAN_MARKET_HOURS = {
+    "open": "09:15",
+    "close": "15:30",
+    "timezone": "Asia/Kolkata"
+}
+
+# ========== GLOBAL STYLES ==========
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'IBM Plex Sans', sans-serif;
+    color: #e2e8f0;
+}
+
+.stApp {
+    background-color: #0d1117;
+}
+
+[data-testid="stSidebar"] {
+    background-color: #161b22;
+    border-right: 1px solid #21262d;
+}
+
+h1, h2, h3 {
+    font-family: 'IBM Plex Mono', monospace;
+    color: #e2e8f0 !important;
+    font-weight: 500;
+}
+h1 { font-size: 1.4rem !important; }
+h2 { font-size: 1.05rem !important; }
+h3 { font-size: 0.9rem !important; }
+
+[data-testid="metric-container"] {
+    background: #161b22;
+    border: 1px solid #21262d;
+    border-radius: 6px;
+    padding: 0.9rem 1.1rem !important;
+}
+
+.stButton > button {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    background: transparent;
+    border: 1px solid #30363d;
+    color: #c9d1d9;
+    border-radius: 5px;
+    padding: 0.4rem 1rem;
+}
+.stButton > button:hover {
+    border-color: #58a6ff;
+    color: #58a6ff;
+}
+
+.stButton > button[kind="primary"] {
+    background: #238636;
+    border-color: #2ea043;
+    color: #fff;
+}
+
+.stTextInput > div > div > input,
+.stNumberInput > div > div > input {
+    background: #0d1117 !important;
+    border: 1px solid #30363d !important;
+    border-radius: 5px !important;
+    color: #c9d1d9 !important;
+}
+
+label {
+    font-family: 'IBM Plex Mono', monospace !important;
+    font-size: 0.7rem !important;
+    letter-spacing: 0.08em !important;
+    text-transform: uppercase !important;
+    color: #6e7681 !important;
+}
+
+.tj-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1.2rem 1.6rem;
+    background: #161b22;
+    border: 1px solid #21262d;
+    border-radius: 8px;
+    margin-bottom: 1.5rem;
+}
+
+.agent-card {
+    background: #161b22;
+    border: 1px solid #21262d;
+    border-radius: 6px;
+    padding: 1.1rem 1.2rem;
+    transition: border-color 0.15s;
+    height: 100%;
+}
+
+.grade-badge {
+    display: inline-block;
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 4px;
+}
+</style>
+""", unsafe_allow_html=True)
+
+# Gemini API Key
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent"
+
+# Currency symbol (configurable)
+CURRENCY = st.session_state.get("currency", "₹")
 
 # ========== DATA MODELS ==========
 @dataclass
 class Trade:
-    """Trade data model"""
     symbol: str
     entry_price: float
     exit_price: float
@@ -42,35 +166,37 @@ class Trade:
     emotions: str = "Neutral"
     entry_time: str = None
     exit_time: str = None
-    
+    exchange: str = "NSE"
+
     def __post_init__(self):
         if not self.entry_time:
-            self.entry_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            ist = pytz.timezone('Asia/Kolkata')
+            self.entry_time = datetime.now(ist).strftime("%Y-%m-%d %H:%M:%S")
         if not self.exit_time:
-            self.exit_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            ist = pytz.timezone('Asia/Kolkata')
+            self.exit_time = datetime.now(ist).strftime("%Y-%m-%d %H:%M:%S")
 
-# ========== INITIALIZE SESSION STATE ==========
+# ========== SESSION STATE ==========
 if 'trades' not in st.session_state:
     st.session_state.trades = []
 if 'agent_logs' not in st.session_state:
     st.session_state.agent_logs = []
 if 'analysis_results' not in st.session_state:
     st.session_state.analysis_results = {}
-if 'current_agent' not in st.session_state:
-    st.session_state.current_agent = None
+if 'currency' not in st.session_state:
+    st.session_state.currency = "₹"
+if 'exchange' not in st.session_state:
+    st.session_state.exchange = "NSE"
 
 # ========== AI AGENTS ==========
 class TradingAgent:
-    """Base class for all trading agents"""
-    
-    def __init__(self, name: str, description: str, icon: str, color: str):
+    def __init__(self, name, description, icon, color):
         self.name = name
         self.description = description
         self.icon = icon
         self.color = color
-    
-    def add_log(self, message: str, input_data: str = "", output_data: str = ""):
-        """Add agent activity log"""
+
+    def add_log(self, message, input_data="", output_data=""):
         log_entry = {
             "timestamp": datetime.now().strftime("%H:%M:%S"),
             "agent": self.name,
@@ -81,898 +207,531 @@ class TradingAgent:
             "status": "success"
         }
         st.session_state.agent_logs.append(log_entry)
-        st.session_state.current_agent = self.name
         return log_entry
 
+
 class TradeAnalyzerAgent(TradingAgent):
-    """Analyzes individual trades"""
-    
     def __init__(self):
-        super().__init__(
-            name="Trade Analyzer",
-            description="Analyzes each trade's execution, psychology, and risk management",
-            icon="🔍",
-            color="#FF6B6B"
-        )
-    
-    def analyze(self, trade: Dict) -> Dict:
-        """Analyze a single trade"""
-        self.add_log(f"Analyzing {trade['symbol']} trade", 
-                    input_data=f"Symbol: {trade['symbol']}, P&L: ${trade['pnl']}")
-        
-        # Calculate metrics
-        risk_reward = self._calculate_risk_reward(trade)
+        super().__init__("Trade Analyzer", "Analyzes trade execution, psychology, and risk management", "🔍", "#58a6ff")
+
+    def analyze(self, trade):
+        self.add_log(f"Analyzing {trade['symbol']} trade", input_data=f"Symbol: {trade['symbol']}, P&L: {CURRENCY}{trade['pnl']}")
         grade = self._assign_grade(trade)
         score = self._calculate_score(trade)
-        
-        # Get AI analysis
         ai_insight = self._get_ai_analysis(trade)
-        
         result = {
-            "symbol": trade['symbol'],
-            "grade": grade,
-            "score": score,
-            "risk_reward": risk_reward,
+            "symbol": trade['symbol'], "grade": grade, "score": score,
             "ai_insight": ai_insight,
             "strengths": self._identify_strengths(trade),
             "improvements": self._identify_improvements(trade),
             "timestamp": datetime.now().strftime("%H:%M:%S")
         }
-        
-        self.add_log(f"Completed analysis for {trade['symbol']}", 
-                    output_data=f"Grade: {grade}, Score: {score}/100")
-        
+        self.add_log(f"Completed analysis for {trade['symbol']}", output_data=f"Grade: {grade}, Score: {score}/100")
         return result
-    
-    def _calculate_risk_reward(self, trade: Dict) -> float:
-        """Calculate risk to reward ratio"""
-        entry = trade['entry_price']
-        exit_price = trade['exit_price']
-        if trade['side'] == 'BUY':
-            risk = exit_price - entry
-        else:
-            risk = entry - exit_price
-        
-        return abs(risk / entry * 100) if entry != 0 else 0
-    
-    def _assign_grade(self, trade: Dict) -> str:
-        """Assign grade A-F based on performance"""
-        pnl_percentage = (trade['pnl'] / (trade['entry_price'] * trade['quantity'])) * 100
-        
-        if pnl_percentage > 2: return "A"
-        elif pnl_percentage > 0: return "B"
-        elif pnl_percentage > -1: return "C"
-        elif pnl_percentage > -2: return "D"
+
+    def _assign_grade(self, trade):
+        pct = (trade['pnl'] / (trade['entry_price'] * trade['quantity'])) * 100
+        if pct > 2: return "A"
+        elif pct > 0: return "B"
+        elif pct > -1: return "C"
+        elif pct > -2: return "D"
         else: return "F"
-    
-    def _calculate_score(self, trade: Dict) -> int:
-        """Calculate score 0-100"""
-        base_score = 50
-        
-        # P&L contribution (max 30 points)
-        pnl_percentage = (trade['pnl'] / (trade['entry_price'] * trade['quantity'])) * 100
-        if pnl_percentage > 0:
-            base_score += min(30, pnl_percentage * 10)
-        else:
-            base_score -= min(30, abs(pnl_percentage) * 5)
-        
-        # Position size consideration (max 10 points)
-        if trade['quantity'] <= 100:
-            base_score += 10
-        
-        # Strategy adherence (max 10 points)
-        if trade['strategy'] and len(trade['strategy']) > 0:
-            base_score += 10
-        
-        return min(100, max(0, base_score))
-    
-    def _identify_strengths(self, trade: Dict) -> List[str]:
-        """Identify strengths in the trade"""
-        strengths = []
-        
-        if trade['pnl'] > 0:
-            strengths.append("✅ Profitable execution")
-        
-        if abs(trade['entry_price'] - trade['exit_price']) / trade['entry_price'] < 0.03:
-            strengths.append("✅ Good risk management")
-        
-        if 'notes' in trade and len(trade['notes']) > 10:
-            strengths.append("✅ Detailed journaling")
-        
-        if not strengths:
-            strengths.append("✅ Trade executed as planned")
-        
-        return strengths
-    
-    def _identify_improvements(self, trade: Dict) -> List[str]:
-        """Suggest improvements"""
-        improvements = []
-        
-        if trade['pnl'] < 0:
-            improvements.append("⚠️ Review entry timing")
-        
-        if trade['quantity'] > 200:
-            improvements.append("⚠️ Consider smaller position size")
-        
-        if 'emotions' in trade and trade['emotions'] in ['Anxious', 'Fearful', 'Greedy']:
-            improvements.append("⚠️ Work on emotional control")
-        
-        if not improvements:
-            improvements.append("✅ No major improvements needed")
-        
-        return improvements
-    
-    def _get_ai_analysis(self, trade: Dict) -> str:
-        """Get AI-powered analysis using Gemini"""
+
+    def _calculate_score(self, trade):
+        base = 50
+        pct = (trade['pnl'] / (trade['entry_price'] * trade['quantity'])) * 100
+        base += min(30, pct * 10) if pct > 0 else -min(30, abs(pct) * 5)
+        if trade['quantity'] <= 100: base += 10
+        if trade['strategy'] and len(trade['strategy']) > 0: base += 10
+        return min(100, max(0, int(base)))
+
+    def _identify_strengths(self, trade):
+        s = []
+        if trade['pnl'] > 0: s.append("Profitable execution")
+        if abs(trade['entry_price'] - trade['exit_price']) / trade['entry_price'] < 0.03: s.append("Good risk management")
+        if 'notes' in trade and len(trade['notes']) > 10: s.append("Detailed journaling")
+        return s or ["Trade executed as planned"]
+
+    def _identify_improvements(self, trade):
+        i = []
+        if trade['pnl'] < 0: i.append("Review entry timing")
+        if trade['quantity'] > 200: i.append("Consider smaller position size")
+        if trade.get('emotions') in ['Anxious', 'Fearful', 'Greedy']: i.append("Work on emotional control")
+        return i or ["No major improvements needed"]
+
+    def _get_ai_analysis(self, trade):
         try:
-            prompt = f"""
-            As an expert trading analyst, analyze this trade:
-            
-            Symbol: {trade['symbol']}
-            Action: {trade['side']}
-            Entry Price: ${trade['entry_price']}
-            Exit Price: ${trade['exit_price']}
-            Quantity: {trade['quantity']}
-            P&L: ${trade['pnl']}
-            Strategy: {trade['strategy']}
-            Emotions: {trade.get('emotions', 'Neutral')}
-            Notes: {trade['notes']}
-            
-            Provide one concise insight about this trade (max 2 sentences).
-            """
-            
-            headers = {"Content-Type": "application/json"}
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.7,
-                    "maxOutputTokens": 150,
-                }
-            }
-            
-            response = requests.post(
-                f"{GEMINI_API_URL}?key={GEMINI_API_KEY}",
-                headers=headers,
-                json=payload,
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                result = response.json()
-                return result["candidates"][0]["content"]["parts"][0]["text"]
-            else:
-                return "AI Analysis: Good trade execution with proper risk management."
+            prompt = f"""As an expert trading analyst, analyze this trade for Indian market context:
+Symbol: {trade['symbol']} (NSE/BSE), Action: {trade['side']}, Entry: {CURRENCY}{trade['entry_price']},
+Exit: {CURRENCY}{trade['exit_price']}, Qty: {trade['quantity']}, P&L: {CURRENCY}{trade['pnl']},
+Strategy: {trade['strategy']}, Emotions: {trade.get('emotions','Neutral')}, Notes: {trade['notes']}
+Provide one concise insight (max 2 sentences) relevant to Indian trading conditions."""
+            payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.7, "maxOutputTokens": 150}}
+            r = requests.post(f"{GEMINI_API_URL}?key={GEMINI_API_KEY}", headers={"Content-Type": "application/json"}, json=payload, timeout=10)
+            if r.status_code == 200:
+                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            return "Good trade execution. Consider checking support/resistance levels."
         except:
-            return "AI Analysis: Systematic approach observed. Consider backtesting this setup."
+            return "Systematic approach observed. Consider backtesting this setup on historical NSE data."
+
 
 class PerformanceAnalystAgent(TradingAgent):
-    """Analyzes overall trading performance"""
-    
     def __init__(self):
-        super().__init__(
-            name="Performance Analyst",
-            description="Analyzes portfolio metrics, win rates, and consistency",
-            icon="📊",
-            color="#4ECDC4"
-        )
-    
-    def analyze(self, trades: List[Dict]) -> Dict:
-        """Analyze overall performance"""
-        self.add_log("Analyzing portfolio performance", 
-                    input_data=f"Analyzing {len(trades)} trades")
-        
-        if not trades:
-            return {}
-        
+        super().__init__("Performance Analyst", "Analyzes portfolio metrics, win rates, and consistency", "📊", "#3fb950")
+
+    def analyze(self, trades):
+        self.add_log("Analyzing portfolio performance", input_data=f"Analyzing {len(trades)} trades")
+        if not trades: return {}
         df = pd.DataFrame(trades)
-        
-        # Calculate metrics
         metrics = self._calculate_metrics(df)
-        charts = self._generate_charts(df)
-        ai_insights = self._get_performance_insights(df)
-        
         result = {
             "metrics": metrics,
-            "charts": charts,
-            "ai_insights": ai_insights,
+            "ai_insights": self._get_performance_insights(df),
             "recommendations": self._generate_recommendations(df),
             "timestamp": datetime.now().strftime("%H:%M:%S")
         }
-        
-        self.add_log("Portfolio analysis complete", 
-                    output_data=f"Win Rate: {metrics['win_rate']:.1f}%, Total P&L: ${metrics['total_pnl']:.2f}")
-        
+        self.add_log("Portfolio analysis complete", output_data=f"Win Rate: {metrics['win_rate']:.1f}%, P&L: {CURRENCY}{metrics['total_pnl']:.2f}")
         return result
-    
-    def _calculate_metrics(self, df: pd.DataFrame) -> Dict:
-        """Calculate performance metrics"""
-        total_trades = len(df)
-        winning_trades = len(df[df['pnl'] > 0])
-        losing_trades = len(df[df['pnl'] < 0])
-        
+
+    def _calculate_metrics(self, df):
+        total = len(df)
+        wins = len(df[df['pnl'] > 0])
+        losses = len(df[df['pnl'] < 0])
         return {
-            "total_trades": total_trades,
-            "winning_trades": winning_trades,
-            "losing_trades": losing_trades,
-            "win_rate": (winning_trades / total_trades * 100) if total_trades > 0 else 0,
+            "total_trades": total, "winning_trades": wins, "losing_trades": losses,
+            "win_rate": wins / total * 100 if total > 0 else 0,
             "total_pnl": float(df['pnl'].sum()),
             "avg_pnl": float(df['pnl'].mean()),
             "largest_win": float(df['pnl'].max()),
             "largest_loss": float(df['pnl'].min()),
-            "avg_win": float(df[df['pnl'] > 0]['pnl'].mean()) if len(df[df['pnl'] > 0]) > 0 else 0,
-            "avg_loss": float(df[df['pnl'] < 0]['pnl'].mean()) if len(df[df['pnl'] < 0]) > 0 else 0,
-            "expectancy": (winning_trades/total_trades * df[df['pnl'] > 0]['pnl'].mean() + 
-                          losing_trades/total_trades * df[df['pnl'] < 0]['pnl'].mean()) if total_trades > 0 else 0
+            "avg_win": float(df[df['pnl'] > 0]['pnl'].mean()) if wins > 0 else 0,
+            "avg_loss": float(df[df['pnl'] < 0]['pnl'].mean()) if losses > 0 else 0,
+            "expectancy": (wins/total * df[df['pnl'] > 0]['pnl'].mean() + losses/total * df[df['pnl'] < 0]['pnl'].mean()) if total > 0 else 0
         }
-    
-    def _generate_charts(self, df: pd.DataFrame) -> Dict:
-        """Generate chart data"""
-        return {
-            "pnl_over_time": True,
-            "win_loss_dist": True,
-            "strategy_breakdown": True
-        }
-    
-    def _get_performance_insights(self, df: pd.DataFrame) -> List[str]:
-        """Get AI insights on performance"""
+
+    def _get_performance_insights(self, df):
         try:
-            prompt = f"""
-            As a trading performance coach, analyze this performance:
-            
-            Total Trades: {len(df)}
-            Win Rate: {(len(df[df['pnl'] > 0]) / len(df) * 100):.1f}%
-            Total P&L: ${df['pnl'].sum():.2f}
-            Average P&L: ${df['pnl'].mean():.2f}
-            Best Trade: ${df['pnl'].max():.2f}
-            Worst Trade: ${df['pnl'].min():.2f}
-            
-            Provide 3 concise insights about this trading performance (bullet points).
-            """
-            
-            headers = {"Content-Type": "application/json"}
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.7,
-                    "maxOutputTokens": 200,
-                }
-            }
-            
-            response = requests.post(
-                f"{GEMINI_API_URL}?key={GEMINI_API_KEY}",
-                headers=headers,
-                json=payload,
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                result = response.json()
-                text = result["candidates"][0]["content"]["parts"][0]["text"]
-                return [line.strip() for line in text.split('\n') if line.strip()]
-            else:
-                return [
-                    "Your win rate shows consistency in trade selection",
-                    "Consider focusing on your highest performing strategies",
-                    "Risk management appears appropriate for current performance"
-                ]
+            prompt = f"""As a trading performance coach for Indian markets, analyze:
+Total: {len(df)}, Win Rate: {len(df[df['pnl']>0])/len(df)*100:.1f}%, P&L: {CURRENCY}{df['pnl'].sum():.2f},
+Avg: {CURRENCY}{df['pnl'].mean():.2f}, Best: {CURRENCY}{df['pnl'].max():.2f}, Worst: {CURRENCY}{df['pnl'].min():.2f}
+Provide 3 concise insights (bullet points) for an Indian trader."""
+            payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.7, "maxOutputTokens": 200}}
+            r = requests.post(f"{GEMINI_API_URL}?key={GEMINI_API_KEY}", headers={"Content-Type": "application/json"}, json=payload, timeout=10)
+            if r.status_code == 200:
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return [l.strip() for l in text.split('\n') if l.strip()]
+            return ["Win rate shows consistency", "Focus on highest performing strategies", "Risk management appears appropriate"]
         except:
-            return [
-                "Positive expectancy observed in trading system",
-                "Focus on consistency rather than individual trade outcomes",
-                "Consider journaling emotional states for pattern analysis"
-            ]
-    
-    def _generate_recommendations(self, df: pd.DataFrame) -> List[str]:
-        """Generate performance recommendations"""
-        recommendations = []
-        
+            return ["Monitor FII/DII activity for market direction", "Set strict stop losses in volatile conditions", "Review pre-market trends"]
+
+    def _generate_recommendations(self, df):
+        recs = []
         if len(df) > 0:
-            win_rate = len(df[df['pnl'] > 0]) / len(df)
-            
-            if win_rate < 0.4:
-                recommendations.append("📉 Focus on improving win rate through better entry timing")
-            elif win_rate > 0.6:
-                recommendations.append("📈 Excellent win rate! Consider scaling position sizes")
-            
-            if df['pnl'].std() > abs(df['pnl'].mean()) * 2:
-                recommendations.append("⚡ High volatility - review risk management rules")
-            
+            wr = len(df[df['pnl'] > 0]) / len(df)
+            if wr < 0.4: recs.append("Improve win rate through better entry timing (use 5-min/15-min charts)")
+            elif wr > 0.6: recs.append("Strong win rate — consider scaling position sizes gradually")
+            if df['pnl'].std() > abs(df['pnl'].mean()) * 2: recs.append("High volatility detected — use wider stop losses or reduce size")
             if 'strategy' in df.columns and len(df['strategy'].unique()) > 1:
-                best_strategy = df.groupby('strategy')['pnl'].mean().idxmax()
-                recommendations.append(f"🎯 Focus on '{best_strategy}' strategy for best results")
-        
-        return recommendations or ["✅ Continue current approach with minor refinements"]
+                best = df.groupby('strategy')['pnl'].mean().idxmax()
+                recs.append(f"Focus on '{best}' strategy for best results")
+        return recs or ["Continue current approach with minor refinements"]
+
 
 class StrategyOptimizerAgent(TradingAgent):
-    """Optimizes trading strategies"""
-    
     def __init__(self):
-        super().__init__(
-            name="Strategy Optimizer",
-            description="Optimizes strategies and suggests improvements",
-            icon="⚡",
-            color="#FFD166"
-        )
-    
-    def analyze(self, trades: List[Dict]) -> Dict:
-        """Analyze and optimize strategies"""
-        self.add_log("Optimizing trading strategies", 
-                    input_data=f"Analyzing {len(trades)} trades across strategies")
-        
-        if not trades:
-            return {}
-        
+        super().__init__("Strategy Optimizer", "Optimizes strategies and suggests improvements", "⚡", "#d29922")
+
+    def analyze(self, trades):
+        self.add_log("Optimizing trading strategies", input_data=f"Analyzing {len(trades)} trades")
+        if not trades: return {}
         df = pd.DataFrame(trades)
-        
-        # Analyze strategies
-        strategy_analysis = self._analyze_strategies(df)
-        optimizations = self._suggest_optimizations(df)
-        new_strategies = self._suggest_new_strategies(df)
-        
+        rankings = self._analyze_strategies(df)
         result = {
-            "strategy_rankings": strategy_analysis,
-            "optimizations": optimizations,
-            "new_strategies": new_strategies,
+            "strategy_rankings": rankings,
+            "optimizations": self._suggest_optimizations(df),
+            "new_strategies": self._suggest_new_strategies(df),
             "ai_recommendations": self._get_strategy_insights(df),
             "timestamp": datetime.now().strftime("%H:%M:%S")
         }
-        
-        self.add_log("Strategy optimization complete", 
-                    output_data=f"Ranked {len(strategy_analysis)} strategies")
-        
+        self.add_log("Strategy optimization complete", output_data=f"Ranked {len(rankings)} strategies")
         return result
-    
-    def _analyze_strategies(self, df: pd.DataFrame) -> List[Dict]:
-        """Rank strategies by performance"""
-        if 'strategy' not in df.columns:
-            return []
-        
+
+    def _analyze_strategies(self, df):
+        if 'strategy' not in df.columns: return []
         strategies = []
-        for strategy in df['strategy'].unique():
-            strat_df = df[df['strategy'] == strategy]
-            win_rate = len(strat_df[strat_df['pnl'] > 0]) / len(strat_df) * 100
-            
-            strategies.append({
-                "strategy": strategy,
-                "trades": len(strat_df),
-                "win_rate": win_rate,
-                "total_pnl": strat_df['pnl'].sum(),
-                "avg_pnl": strat_df['pnl'].mean(),
-                "score": (win_rate * 0.6 + (strat_df['pnl'].mean() / 100) * 0.4) if len(strat_df) > 0 else 0
-            })
-        
+        for s in df['strategy'].unique():
+            sdf = df[df['strategy'] == s]
+            wr = len(sdf[sdf['pnl'] > 0]) / len(sdf) * 100
+            strategies.append({"strategy": s, "trades": len(sdf), "win_rate": round(wr, 1),
+                "total_pnl": round(sdf['pnl'].sum(), 2), "avg_pnl": round(sdf['pnl'].mean(), 2),
+                "score": round(wr * 0.6 + sdf['pnl'].mean() / 100 * 0.4, 1)})
         return sorted(strategies, key=lambda x: x['score'], reverse=True)
-    
-    def _suggest_optimizations(self, df: pd.DataFrame) -> List[str]:
-        """Suggest strategy optimizations"""
-        optimizations = []
-        
+
+    def _suggest_optimizations(self, df):
+        opts = []
         if len(df) > 0:
-            # Time-based optimization
             if 'entry_time' in df.columns:
                 try:
                     df['hour'] = pd.to_datetime(df['entry_time']).dt.hour
-                    best_hour = df.groupby('hour')['pnl'].mean().idxmax()
-                    optimizations.append(f"🕒 Trade more during {best_hour}:00 for better results")
-                except:
-                    pass
-            
-            # Strategy-specific optimizations
+                    best = df.groupby('hour')['pnl'].mean().idxmax()
+                    if best < 12:
+                        opts.append(f"Best trading window: {best}:00 to 12:00 (morning session)")
+                    else:
+                        opts.append(f"Best trading window: {best}:00 onwards (post-lunch session)")
+                except: pass
             if 'strategy' in df.columns:
-                for strategy in df['strategy'].unique():
-                    strat_df = df[df['strategy'] == strategy]
-                    if len(strat_df) >= 3:
-                        avg_pnl = strat_df['pnl'].mean()
-                        if avg_pnl < 0:
-                            optimizations.append(f"🔧 Review and adjust '{strategy}' parameters")
-        
-        return optimizations
-    
-    def _suggest_new_strategies(self, df: pd.DataFrame) -> List[str]:
-        """Suggest new strategies to try"""
-        new_strategies = [
-            "📈 Trend Following with 20/50 EMA crossover",
-            "🔄 Mean Reversion using RSI oversold/overbought levels",
-            "💥 Breakout Trading on volume spikes",
-            "🎯 Support/Resistance Bounce plays",
-            "⚡ Momentum Continuation patterns"
-        ]
-        
-        # Customize based on existing performance
-        if len(df) > 0:
-            winning_symbols = df[df['pnl'] > 0]['symbol'].value_counts()
-            if len(winning_symbols) > 0:
-                best_symbol = winning_symbols.index[0]
-                new_strategies.append(f"⭐ Focus on {best_symbol} momentum plays")
-        
-        return new_strategies
-    
-    def _get_strategy_insights(self, df: pd.DataFrame) -> List[str]:
-        """Get AI strategy insights"""
-        try:
-            if 'strategy' not in df.columns:
-                return ["Start tracking strategy names for better analysis"]
-            
-            prompt = f"""
-            As a quantitative strategist, analyze these trading strategies:
-            
-            {df.groupby('strategy')['pnl'].agg(['count', 'mean', 'sum']).to_string()}
-            
-            Provide 2-3 strategy optimization recommendations.
-            """
-            
-            headers = {"Content-Type": "application/json"}
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.8,
-                    "maxOutputTokens": 150,
-                }
-            }
-            
-            response = requests.post(
-                f"{GEMINI_API_URL}?key={GEMINI_API_KEY}",
-                headers=headers,
-                json=payload,
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                result = response.json()
-                text = result["candidates"][0]["content"]["parts"][0]["text"]
-                return [line.strip() for line in text.split('\n') if line.strip()]
-            else:
-                return [
-                    "Focus on your highest win-rate strategies",
-                    "Consider position sizing based on strategy confidence",
-                    "Backtest strategy combinations for synergy"
-                ]
-        except:
-            return [
-                "Diversify across complementary strategies",
-                "Adjust risk parameters based on market volatility",
-                "Keep detailed strategy-specific journals"
-            ]
+                for s in df['strategy'].unique():
+                    sdf = df[df['strategy'] == s]
+                    if len(sdf) >= 3 and sdf['pnl'].mean() < 0:
+                        opts.append(f"Review and adjust '{s}' parameters (check stop loss and target)")
+        return opts
 
-# ========== STREAMLIT UI COMPONENTS ==========
+    def _suggest_new_strategies(self, df):
+        suggestions = [
+            "Opening Range Breakout (9:15-9:30)",
+            "VWAP Pullback Strategy",
+            "Gap Filling Strategy (NSE gap opens)",
+            "2nd Leg Pullback in Trending Stocks",
+            "Option Selling on High IV days"
+        ]
+        if len(df) > 0:
+            best_sym = df[df['pnl'] > 0]['symbol'].value_counts()
+            if len(best_sym) > 0:
+                suggestions.append(f"Focus on {best_sym.index[0]} — strong momentum stock")
+        return suggestions
+
+    def _get_strategy_insights(self, df):
+        try:
+            prompt = f"""As a quantitative strategist for Indian markets, analyze these strategies:
+{df.groupby('strategy')['pnl'].agg(['count','mean','sum']).to_string()}
+Provide 2-3 optimization recommendations for NSE/BSE trading."""
+            payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.8, "maxOutputTokens": 150}}
+            r = requests.post(f"{GEMINI_API_URL}?key={GEMINI_API_KEY}", headers={"Content-Type": "application/json"}, json=payload, timeout=10)
+            if r.status_code == 200:
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return [l.strip() for l in text.split('\n') if l.strip()]
+            return ["Focus on highest win-rate strategies", "Adjust position size based on India VIX", "Keep strategy-specific journals"]
+        except:
+            return ["Use 5-ema and 13-ema crossovers for intraday", "Check F&O ban list before trading", "Monitor global market correlation"]
+
+
+# ========== UI HELPERS ==========
+def _pnl_color(val):
+    return "#3fb950" if val >= 0 else "#f85149"
+
+def _grade_style(grade):
+    colors = {"A": ("#3fb950", "#0d2114"), "B": ("#58a6ff", "#0c1e3a"),
+               "C": ("#d29922", "#2a1f00"), "D": ("#f0883e", "#2a1200"), "F": ("#f85149", "#2a0e0e")}
+    return colors.get(grade, ("#8b949e", "#161b22"))
+
+def format_currency(amount):
+    return f"{st.session_state.currency}{amount:+,.2f}"
+
+
+# ========== UI SECTIONS ==========
 def show_header():
-    """Display application header"""
-    st.markdown("""
-    <style>
-    .main-header {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        padding: 2rem;
-        border-radius: 15px;
-        color: white;
-        margin-bottom: 2rem;
-        text-align: center;
-    }
-    .agent-card {
-        background: white;
-        padding: 1.5rem;
-        border-radius: 10px;
-        margin: 0.5rem 0;
-        border-left: 5px solid;
-        box-shadow: 0 2px 10px rgba(0,0,0,0.1);
-    }
-    .metric-card {
-        background: white;
-        padding: 1rem;
-        border-radius: 10px;
-        text-align: center;
-        box-shadow: 0 2px 5px rgba(0,0,0,0.1);
-    }
-    .log-entry {
-        background: #f8f9fa;
-        padding: 0.8rem;
-        border-radius: 8px;
-        margin: 0.3rem 0;
-        border-left: 4px solid;
-        font-size: 0.9rem;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-    
-    col1, col2, col3 = st.columns([1, 2, 1])
-    with col2:
-        st.markdown("""
-        <div class="main-header">
-            <h1 style="margin: 0;">🤖 AI Trading Journal Automator</h1>
-            <p style="margin: 0; opacity: 0.9;">Multi-Agent System for Intelligent Trade Analysis</p>
+    total_pnl = sum(t['pnl'] for t in st.session_state.trades) if st.session_state.trades else 0
+    pnl_color = _pnl_color(total_pnl)
+    st.markdown(f"""
+    <div class="tj-header">
+        <div class="tj-header-left">
+            <div class="tj-header-title">📈 Trading Journal · Indian Markets</div>
+            <div class="tj-header-sub">Multi-agent AI analysis system · NSE/BSE Ready · Gemini AI</div>
         </div>
-        """, unsafe_allow_html=True)
+        <div style="display:flex;align-items:center;gap:12px;">
+            <div style="text-align:right;">
+                <div style="font-family:'IBM Plex Mono',monospace;font-size:0.65rem;letter-spacing:0.1em;text-transform:uppercase;color:#6e7681;">Total P&L</div>
+                <div style="font-family:'IBM Plex Mono',monospace;font-size:1.2rem;font-weight:600;color:{pnl_color};">{format_currency(total_pnl)}</div>
+            </div>
+            <div class="tj-header-badge">● Live</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
 
 def show_agent_dashboard():
-    """Display the agent dashboard"""
-    st.subheader("🤖 AI Agent Dashboard")
-    
-    # Create agent cards
-    agents = [
-        TradeAnalyzerAgent(),
-        PerformanceAnalystAgent(),
-        StrategyOptimizerAgent()
-    ]
-    
+    agents = [TradeAnalyzerAgent(), PerformanceAnalystAgent(), StrategyOptimizerAgent()]
     cols = st.columns(3)
     for idx, agent in enumerate(agents):
         with cols[idx]:
             st.markdown(f"""
-            <div class="agent-card" style="border-left-color: {agent.color};">
-                <h3 style="margin: 0 0 10px 0;">{agent.icon} {agent.name}</h3>
-                <p style="margin: 0; font-size: 0.9em; color: #666;">{agent.description}</p>
-                <div style="margin-top: 15px; padding: 8px; background: {agent.color}20; border-radius: 5px;">
-                    <small>Ready to analyze</small>
-                </div>
+            <div class="agent-card">
+                <div class="agent-card-icon">{agent.icon}</div>
+                <div class="agent-card-name" style="color:{agent.color};">{agent.name}</div>
+                <div class="agent-card-desc">{agent.description}</div>
             </div>
             """, unsafe_allow_html=True)
 
+
 def show_trade_input():
-    """Display trade input form"""
-    with st.expander("📝 Add New Trade", expanded=True):
+    with st.expander("＋ Add New Trade", expanded=True):
         col1, col2 = st.columns(2)
-        
         with col1:
-            symbol = st.text_input("Symbol", value="AAPL").upper()
-            entry_price = st.number_input("Entry Price ($)", min_value=0.0, value=185.50, step=0.01)
-            exit_price = st.number_input("Exit Price ($)", min_value=0.0, value=186.75, step=0.01)
-            quantity = st.number_input("Quantity", min_value=1, value=100)
-        
+            # Indian stocks + custom option
+            symbol_option = st.selectbox("Symbol", INDIAN_STOCKS + ["Other (type below)"])
+            if symbol_option == "Other (type below)":
+                symbol = st.text_input("Enter Symbol", value="RELIANCE").upper()
+            else:
+                symbol = symbol_option
+            
+            exchange = st.selectbox("Exchange", ["NSE", "BSE", "NFO (F&O)", "MCX"])
+            entry_price = st.number_input(f"Entry Price ({st.session_state.currency})", min_value=0.0, value=2450.50, step=1.0)
+            exit_price = st.number_input(f"Exit Price ({st.session_state.currency})", min_value=0.0, value=2475.75, step=1.0)
+            quantity = st.number_input("Quantity", min_value=1, value=25)
         with col2:
             side = st.selectbox("Side", ["BUY", "SELL"])
-            strategy = st.selectbox("Strategy", [
-                "Momentum Breakout", "Mean Reversion", "Trend Following",
-                "Swing Trade", "Scalping", "Position Trading"
-            ])
-            emotions = st.selectbox("Emotional State", [
-                "Confident", "Anxious", "Greedy", "Fearful", 
-                "Patient", "Frustrated", "Neutral", "Excited"
-            ])
-            notes = st.text_area("Trade Notes", value="Entered after breaking resistance at $185")
-        
+            strategy = st.selectbox("Strategy", INDIAN_STRATEGIES)
+            emotions = st.selectbox("Emotional State", ["Confident", "Anxious", "Greedy", "Fearful", "Patient", "Frustrated", "Neutral", "Excited"])
+            notes = st.text_area("Trade Notes", value="Entered after breakout above resistance")
+
         pnl = (exit_price - entry_price) * quantity if side == "BUY" else (entry_price - exit_price) * quantity
-        
-        col1, col2, col3 = st.columns([1, 1, 2])
+        pnl_color = _pnl_color(pnl)
+
+        st.markdown(f"""
+        <div style="background:#0d1117;border:1px solid #21262d;border-radius:5px;padding:0.6rem 1rem;margin:0.5rem 0 1rem;display:flex;align-items:center;gap:16px;">
+            <span style="font-family:'IBM Plex Mono',monospace;font-size:0.65rem;letter-spacing:0.1em;text-transform:uppercase;color:#6e7681;">Estimated P&L</span>
+            <span style="font-family:'IBM Plex Mono',monospace;font-size:1.05rem;font-weight:600;color:{pnl_color};">{format_currency(pnl)}</span>
+        </div>
+        """, unsafe_allow_html=True)
+
+        col1, col2, col3 = st.columns([2, 2, 5])
         with col1:
-            if st.button("➕ Add Trade", type="primary", use_container_width=True):
-                new_trade = Trade(
-                    symbol=symbol,
-                    entry_price=entry_price,
-                    exit_price=exit_price,
-                    quantity=quantity,
-                    side=side,
-                    pnl=pnl,
-                    strategy=strategy,
-                    notes=notes,
-                    emotions=emotions
-                )
+            if st.button("Add Trade", type="primary", width='stretch'):
+                new_trade = Trade(symbol=symbol, entry_price=entry_price, exit_price=exit_price,
+                                  quantity=quantity, side=side, pnl=pnl, strategy=strategy,
+                                  notes=notes, emotions=emotions, exchange=exchange)
                 st.session_state.trades.append(asdict(new_trade))
-                st.success(f"Trade added: {symbol}")
+                st.success(f"Trade added: {symbol} on {exchange}")
                 st.rerun()
-        
         with col2:
-            if st.button("🎲 Random Trade", use_container_width=True):
-                symbols = ["AAPL", "TSLA", "NVDA", "MSFT", "GOOGL", "AMZN", "META", "NFLX"]
-                strategies = ["Momentum Breakout", "Mean Reversion", "Trend Following", "Swing Trade"]
-                
-                random_trade = Trade(
-                    symbol=random.choice(symbols),
-                    entry_price=round(random.uniform(100, 500), 2),
-                    exit_price=round(random.uniform(100, 500), 2),
-                    quantity=random.randint(10, 200),
+            if st.button("🎲 Random Trade", width='stretch'):
+                rt = Trade(
+                    symbol=random.choice(INDIAN_STOCKS),
+                    entry_price=round(random.uniform(500, 5000), 2),
+                    exit_price=round(random.uniform(500, 5000), 2),
+                    quantity=random.randint(10, 100),
                     side=random.choice(["BUY", "SELL"]),
-                    pnl=round(random.uniform(-300, 500), 2),
-                    strategy=random.choice(strategies),
-                    notes="Randomly generated trade for testing",
-                    emotions=random.choice(["Confident", "Anxious", "Neutral"])
+                    pnl=round(random.uniform(-5000, 7500), 2),
+                    strategy=random.choice(INDIAN_STRATEGIES),
+                    notes="Random trade for testing",
+                    emotions=random.choice(["Confident", "Anxious", "Neutral"]),
+                    exchange=random.choice(["NSE", "BSE"])
                 )
-                st.session_state.trades.append(asdict(random_trade))
+                st.session_state.trades.append(asdict(rt))
                 st.rerun()
+
 
 def show_trades_table():
-    """Display trades in a table"""
     if not st.session_state.trades:
-        st.info("No trades recorded yet. Add some trades to get started!")
+        st.markdown("""
+        <div style="background:#161b22;border:1px dashed #30363d;border-radius:6px;padding:2rem;text-align:center;color:#6e7681;font-size:0.82rem;">
+            No trades recorded. Add your first trade above.
+        </div>
+        """, unsafe_allow_html=True)
         return
-    
-    st.subheader("📋 Trade History")
-    
+
     df = pd.DataFrame(st.session_state.trades)
-    display_df = df.copy()
-    
-    # Format columns
-    display_df['P&L'] = display_df['pnl'].apply(lambda x: f"${x:,.2f}")
-    display_df['Entry'] = display_df['entry_price'].apply(lambda x: f"${x:,.2f}")
-    display_df['Exit'] = display_df['exit_price'].apply(lambda x: f"${x:,.2f}")
-    
-    # Color coding
-    def highlight_pnl(val):
-        try:
-            num = float(str(val).replace('$', '').replace(',', ''))
-            color = 'green' if num > 0 else 'red'
-            return f'color: {color}; font-weight: bold'
-        except:
-            return ''
-    
-    styled_df = display_df[['symbol', 'side', 'Entry', 'Exit', 'quantity', 'P&L', 'strategy', 'emotions']].style.applymap(
-        highlight_pnl, subset=['P&L']
-    )
-    
-    st.dataframe(styled_df, use_container_width=True, height=300)
+    display_df = df[['symbol', 'exchange', 'side', 'entry_price', 'exit_price', 'quantity', 'pnl', 'strategy', 'emotions']].copy()
+    display_df.columns = ['Symbol', 'Exch', 'Side', f'Entry ({st.session_state.currency})', f'Exit ({st.session_state.currency})', 'Qty', f'P&L ({st.session_state.currency})', 'Strategy', 'Emotion']
+    display_df[f'P&L ({st.session_state.currency})'] = display_df[f'P&L ({st.session_state.currency})'].round(2)
+
+    def color_pnl(val):
+        return 'color: #3fb950; font-weight: 600' if val >= 0 else 'color: #f85149; font-weight: 600'
+
+    styled = display_df.style.map(color_pnl, subset=[f'P&L ({st.session_state.currency})'])
+    st.dataframe(styled, width='stretch', height=300)
+
 
 def run_agent_analysis():
-    """Run all agents on current trades"""
     if not st.session_state.trades:
-        st.warning("No trades to analyze! Add some trades first.")
+        st.warning("No trades to analyze. Add some trades first.")
         return
-    
-    # Clear previous analysis
+
     st.session_state.analysis_results = {}
     st.session_state.agent_logs = []
-    
-    # Create progress containers
+
     progress_bar = st.progress(0)
-    status_text = st.empty()
-    results_container = st.container()
-    
-    # Initialize agents
+    status = st.empty()
+
     analyzer = TradeAnalyzerAgent()
-    performance_agent = PerformanceAnalystAgent()
+    perf_agent = PerformanceAnalystAgent()
     optimizer = StrategyOptimizerAgent()
-    
-    # Step 1: Individual Trade Analysis
-    status_text.text(f"{analyzer.icon} {analyzer.name}: Analyzing individual trades...")
-    individual_results = []
-    
+
+    status.markdown(f"🔍 Trade Analyzer · Analyzing {len(st.session_state.trades)} trades...", unsafe_allow_html=True)
+    individual = []
     for i, trade in enumerate(st.session_state.trades):
-        result = analyzer.analyze(trade)
-        individual_results.append(result)
+        individual.append(analyzer.analyze(trade))
         progress_bar.progress((i + 1) / (len(st.session_state.trades) * 3))
-        time.sleep(0.1)
-    
-    st.session_state.analysis_results["individual"] = individual_results
+        time.sleep(0.05)
+    st.session_state.analysis_results["individual"] = individual
     progress_bar.progress(0.33)
-    
-    # Step 2: Performance Analysis
-    status_text.text(f"{performance_agent.icon} {performance_agent.name}: Analyzing overall performance...")
-    performance_results = performance_agent.analyze(st.session_state.trades)
-    st.session_state.analysis_results["performance"] = performance_results
+
+    status.markdown("📊 Performance Analyst · Calculating portfolio metrics...", unsafe_allow_html=True)
+    st.session_state.analysis_results["performance"] = perf_agent.analyze(st.session_state.trades)
     progress_bar.progress(0.66)
-    time.sleep(0.5)
-    
-    # Step 3: Strategy Optimization
-    status_text.text(f"{optimizer.icon} {optimizer.name}: Optimizing strategies...")
-    strategy_results = optimizer.analyze(st.session_state.trades)
-    st.session_state.analysis_results["strategy"] = strategy_results
+    time.sleep(0.3)
+
+    status.markdown("⚡ Strategy Optimizer · Ranking strategies...", unsafe_allow_html=True)
+    st.session_state.analysis_results["strategy"] = optimizer.analyze(st.session_state.trades)
     progress_bar.progress(1.0)
-    time.sleep(0.5)
-    
-    status_text.text("✅ Analysis complete!")
-    time.sleep(1)
-    status_text.empty()
+    time.sleep(0.3)
+
+    status.empty()
     progress_bar.empty()
-    
-    # Show results
     show_analysis_results()
 
+
 def show_analysis_results():
-    """Display analysis results"""
     if not st.session_state.analysis_results:
         return
-    
-    st.subheader("📊 Analysis Results")
-    
-    # Create tabs for different analyses
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "🔍 Trade Analysis", 
-        "📈 Performance", 
-        "⚡ Strategies", 
-        "📋 Activity Log"
-    ])
-    
+
+    tab1, tab2, tab3, tab4 = st.tabs(["📋 Trade Analysis", "📊 Performance", "⚡ Strategies", "📝 Activity Log"])
+
     with tab1:
         if "individual" in st.session_state.analysis_results:
-            st.write("### Individual Trade Analysis")
             for result in st.session_state.analysis_results["individual"]:
-                with st.expander(f"{result['symbol']} - Grade: {result['grade']} | Score: {result['score']}/100"):
-                    col1, col2 = st.columns(2)
+                grade = result['grade']
+                fg, bg = _grade_style(grade)
+                with st.expander(f"{result['symbol']}  ·  Score {result['score']}/100  ·  Grade {grade}"):
+                    col1, col2, col3 = st.columns([1, 3, 3])
                     with col1:
-                        st.write("**Strengths:**")
-                        for strength in result['strengths']:
-                            st.write(f"- {strength}")
-                    
+                        st.markdown(f"**Grade: {grade}**")
                     with col2:
-                        st.write("**Improvements:**")
-                        for imp in result['improvements']:
-                            st.write(f"- {imp}")
-                    
-                    st.write("**AI Insight:**")
-                    st.info(result['ai_insight'])
-    
+                        st.markdown("**Strengths**")
+                        for s in result['strengths']:
+                            st.markdown(f"✓ {s}")
+                    with col3:
+                        st.markdown("**To Improve**")
+                        for i in result['improvements']:
+                            st.markdown(f"→ {i}")
+                    st.info(f"**AI Insight:** {result['ai_insight']}")
+
     with tab2:
         if "performance" in st.session_state.analysis_results:
             perf = st.session_state.analysis_results["performance"]
-            
-            # Metrics
+            m = perf.get('metrics', {})
+
             col1, col2, col3, col4 = st.columns(4)
-            metrics = perf.get('metrics', {})
-            
             with col1:
-                st.metric("Total Trades", metrics.get('total_trades', 0))
-                st.metric("Win Rate", f"{metrics.get('win_rate', 0):.1f}%")
-            
+                st.metric("Total Trades", m.get('total_trades', 0))
+                st.metric("Win Rate", f"{m.get('win_rate', 0):.1f}%")
             with col2:
-                st.metric("Total P&L", f"${metrics.get('total_pnl', 0):,.2f}")
-                st.metric("Avg P&L", f"${metrics.get('avg_pnl', 0):,.2f}")
-            
+                st.metric("Total P&L", format_currency(m.get('total_pnl', 0)))
+                st.metric("Avg P&L", format_currency(m.get('avg_pnl', 0)))
             with col3:
-                st.metric("Largest Win", f"${metrics.get('largest_win', 0):,.2f}")
-                st.metric("Largest Loss", f"${metrics.get('largest_loss', 0):,.2f}")
-            
+                st.metric("Largest Win", format_currency(m.get('largest_win', 0)))
+                st.metric("Largest Loss", format_currency(m.get('largest_loss', 0)))
             with col4:
-                st.metric("Expectancy", f"${metrics.get('expectancy', 0):,.2f}")
-            
-            # Charts
+                st.metric("Expectancy", format_currency(m.get('expectancy', 0)))
+                st.metric("Losing Trades", m.get('losing_trades', 0))
+
             if st.session_state.trades:
                 df = pd.DataFrame(st.session_state.trades)
-                
-                col1, col2 = st.columns(2)
-                with col1:
-                    # P&L distribution
-                    fig = px.histogram(df, x='pnl', nbins=20, 
-                                     title="P&L Distribution",
-                                     color_discrete_sequence=['#4ECDC4'])
-                    st.plotly_chart(fig, use_container_width=True)
-                
-                with col2:
-                    # Win/Loss pie
-                    win_loss = ['Win' if x > 0 else 'Loss' for x in df['pnl']]
-                    win_loss_df = pd.DataFrame({'result': win_loss})
-                    fig = px.pie(win_loss_df, names='result', 
-                               title="Win/Loss Ratio",
-                               color_discrete_sequence=['#00CC96', '#EF553B'])
-                    st.plotly_chart(fig, use_container_width=True)
-            
-            # AI Insights
-            st.write("### AI Performance Insights")
+                fig = px.histogram(df, x='pnl', nbins=20, title="P&L Distribution",
+                                   color_discrete_sequence=['#58a6ff'])
+                fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)')
+                st.plotly_chart(fig, width='stretch')
+
+            st.subheader("AI Insights")
             for insight in perf.get('ai_insights', []):
-                st.write(f"• {insight}")
-            
-            # Recommendations
-            st.write("### Recommendations")
+                st.markdown(f"• {insight}")
+
+            st.subheader("Recommendations")
             for rec in perf.get('recommendations', []):
-                st.write(f"• {rec}")
-    
+                st.markdown(f"→ {rec}")
+
     with tab3:
         if "strategy" in st.session_state.analysis_results:
             strat = st.session_state.analysis_results["strategy"]
-            
-            # Strategy Rankings
-            st.write("### Strategy Performance Ranking")
-            if 'strategy_rankings' in strat and strat['strategy_rankings']:
-                rankings_df = pd.DataFrame(strat['strategy_rankings'])
-                st.dataframe(rankings_df, use_container_width=True)
-            else:
-                st.info("No strategy data available")
-            
-            # Optimizations
-            st.write("### Strategy Optimizations")
-            for opt in strat.get('optimizations', []):
-                st.write(f"• {opt}")
-            
-            # New Strategies
-            st.write("### New Strategy Suggestions")
-            for new_strat in strat.get('new_strategies', []):
-                st.write(f"• {new_strat}")
-            
-            # AI Recommendations
-            st.write("### AI Strategy Recommendations")
-            for rec in strat.get('ai_recommendations', []):
-                st.write(f"• {rec}")
-    
+            rankings = strat.get('strategy_rankings', [])
+
+            if rankings:
+                st.subheader("Strategy Rankings")
+                st.dataframe(pd.DataFrame(rankings), width='stretch')
+
+            col1, col2 = st.columns(2)
+            with col1:
+                st.subheader("Optimizations")
+                for opt in strat.get('optimizations', []):
+                    st.markdown(f"→ {opt}")
+                st.subheader("New Strategy Ideas")
+                for ns in strat.get('new_strategies', [])[:4]:
+                    st.markdown(f"• {ns}")
+            with col2:
+                st.subheader("AI Recommendations")
+                for rec in strat.get('ai_recommendations', []):
+                    st.markdown(f"• {rec}")
+
     with tab4:
-        st.write("### Agent Activity Log")
         if st.session_state.agent_logs:
-            for log in reversed(st.session_state.agent_logs[-20:]):  # Show last 20 logs
-                color_map = {
-                    "🔍": "#FF6B6B",
-                    "📊": "#4ECDC4", 
-                    "⚡": "#FFD166"
-                }
-                color = color_map.get(log['icon'], "#666")
-                
-                st.markdown(f"""
-                <div class="log-entry" style="border-left-color: {color};">
-                    <div style="display: flex; justify-content: space-between;">
-                        <div>
-                            <strong>{log['icon']} {log['agent']}</strong>
-                            <small style="color: #666; margin-left: 10px;">{log['timestamp']}</small>
-                        </div>
-                        <div style="color: {color}; font-weight: bold;">✓</div>
-                    </div>
-                    <div style="margin-top: 5px;">{log['message']}</div>
-                    {f"<div style='margin-top: 5px; font-size: 0.8em; color: #888;'>Input: {log['input']}</div>" if log['input'] else ""}
-                    {f"<div style='margin-top: 5px; font-size: 0.8em; color: #888;'>Output: {log['output']}</div>" if log['output'] else ""}
-                </div>
-                """, unsafe_allow_html=True)
+            for log in reversed(st.session_state.agent_logs[-20:]):
+                st.markdown(f"**{log['icon']} {log['agent']}** · {log['timestamp']} → {log['message']}")
         else:
-            st.info("No agent activity yet. Run an analysis to see agents in action!")
+            st.info("No agent activity yet. Run an analysis to see agents in action.")
+
 
 def show_sidebar():
-    """Display sidebar with controls"""
     with st.sidebar:
-        st.title("⚙️ Control Panel")
+        st.markdown("### ⚙ Control Panel")
         
-        st.markdown("---")
-        st.subheader("Quick Actions")
-        
-        if st.button("🚀 Run Full Analysis", type="primary", use_container_width=True):
-            run_agent_analysis()
+        # Currency selector for Indian users
+        currency_option = st.selectbox("Currency", ["₹", "$", "€", "£"], index=0)
+        if currency_option != st.session_state.currency:
+            st.session_state.currency = currency_option
             st.rerun()
         
-        if st.button("🗑️ Clear All Data", use_container_width=True):
+        st.markdown("---")
+        
+        if st.button("▶ Run Full Analysis", type="primary", width='stretch'):
+            run_agent_analysis()
+            st.rerun()
+
+        if st.button("✕ Clear All Data", width='stretch'):
             st.session_state.trades = []
             st.session_state.agent_logs = []
             st.session_state.analysis_results = {}
             st.rerun()
-        
+
         st.markdown("---")
-        st.subheader("Statistics")
-        
+        st.markdown("### 📊 Quick Stats")
+
         if st.session_state.trades:
             df = pd.DataFrame(st.session_state.trades)
-            total_trades = len(df)
-            winning_trades = len(df[df['pnl'] > 0])
-            win_rate = (winning_trades / total_trades * 100) if total_trades > 0 else 0
+            total = len(df)
+            wins = len(df[df['pnl'] > 0])
+            wr = wins / total * 100 if total > 0 else 0
             total_pnl = df['pnl'].sum()
-            
+
             col1, col2 = st.columns(2)
             with col1:
-                st.metric("Trades", total_trades)
-                st.metric("Win Rate", f"{win_rate:.1f}%")
-            
+                st.metric("Trades", total)
+                st.metric("Win Rate", f"{wr:.1f}%")
             with col2:
-                st.metric("Total P&L", f"${total_pnl:,.2f}")
+                st.metric("P&L", format_currency(total_pnl))
+                st.metric("Wins", wins)
         else:
-            st.info("Add trades to see statistics")
-        
-        st.markdown("---")
-        st.subheader("How to Use")
-        
-        st.markdown("""
-        1. **Add Trades**: Fill the form or use random trades
-        2. **Run Analysis**: Click 'Run Full Analysis'
-        3. **Review**: Check each tab for insights
-        4. **Improve**: Implement agent recommendations
-        """)
-        
-        st.markdown("---")
-        st.caption("🤖 Powered by Gemini AI")
+            st.caption("Add trades to see stats")
 
-# ========== MAIN APPLICATION ==========
+        st.markdown("---")
+        st.markdown("### ℹ️ Market Info")
+        st.caption(f"🇮🇳 Indian Markets: {INDIAN_MARKET_HOURS['open']} - {INDIAN_MARKET_HOURS['close']} IST")
+        st.caption("NSE · BSE · NFO · MCX")
+
+
+# ========== MAIN ==========
 def main():
-    """Main application function"""
-    # Show header
+    show_sidebar()
     show_header()
     
-    # Layout
-    col1, col2 = st.columns([3, 1])
+    st.markdown("### 🤖 AI Agents")
+    show_agent_dashboard()
     
-    with col1:
-        # Show agent dashboard
-        show_agent_dashboard()
-        
-        # Show trade input
-        show_trade_input()
-        
-        # Show trades table
-        show_trades_table()
+    show_trade_input()
+    show_trades_table()
     
-    with col2:
-        # Show sidebar
-        show_sidebar()
-    
-    # Show analysis results if available
     if st.session_state.analysis_results:
+        st.markdown("---")
+        st.markdown("### 📈 Analysis Results")
         show_analysis_results()
 
 if __name__ == "__main__":
