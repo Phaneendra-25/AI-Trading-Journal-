@@ -1,10 +1,10 @@
-# 📈 AI Trading Journal Automator
+#  AI Trading Journal Automator
 
 A multi-agent AI-powered trading journal built with Streamlit and Google Gemini. Log your trades, run automated analysis, and get AI-generated insights on your performance, strategy, and psychology.
 
 ---
 
-## 🤖 How It Works
+## How It Works
 
 This app uses a **multi-agent architecture** where three specialized AI agents work together to analyze your trading data:
 
@@ -18,7 +18,7 @@ Each agent logs its activity in real time so you can follow exactly what's being
 
 ---
 
-## 🚀 Features
+##  Features
 
 - Add trades manually or generate random sample trades
 - AI-powered analysis via Google Gemini API
@@ -29,13 +29,13 @@ Each agent logs its activity in real time so you can follow exactly what's being
 
 ---
 
-## 🛠️ Tech Stack
+##  Tech Stack
 
 `Python` `Streamlit` `Pandas` `NumPy` `Plotly` `Google Gemini API`
 
 ---
 
-## ⚙️ Setup & Run
+##  Setup & Run
 
 **1. Clone the repo**
 ```bash
@@ -67,7 +67,7 @@ streamlit run app.py
 
 ---
 
-## 📁 Project Structure
+##  Project Structure
 
 ```
 ai-trading-journal/
